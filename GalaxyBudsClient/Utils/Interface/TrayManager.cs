@@ -159,18 +159,26 @@ internal class TrayManager
         {
             new NativeMenuItem(Strings.MainpageNoise) { IsEnabled = false }
         };
-        foreach (var (mode, label, symbol) in new[]
-                 {
-                     (NoiseControlModes.Off, Strings.Off, Symbol.CircleOff),
-                     (NoiseControlModes.AmbientSound, Strings.MainpageAmbientSound, Symbol.SoundWaveCircle),
-                     (NoiseControlModes.NoiseReduction, Strings.Anc, Symbol.Headphones)
-                 })
+
+        var modes = new List<(NoiseControlModes Mode, string Label, Symbol Symbol)>
+        {
+            (NoiseControlModes.Off, Strings.Off, Symbol.CircleOff),
+            (NoiseControlModes.AmbientSound, Strings.MainpageAmbientSound, Symbol.SoundWaveCircle),
+            (NoiseControlModes.NoiseReduction, Strings.Anc, Symbol.Headphones)
+        };
+
+        if (BluetoothImpl.Instance.DeviceSpec.Supports(Features.NoiseControlAdaptive))
+        {
+            modes.Insert(2, (NoiseControlModes.Adaptive, Strings.Adaptive, Symbol.SparkleCircle));
+        }
+
+        foreach (var (mode, label, symbol) in modes)
         {
             var selected = current == mode;
             items.Add(new NativeMenuItem(label)
             {
                 // On macOS the filled circle icon marks the active mode instead of a radio bullet
-                ToggleType = PlatformUtils.IsOSX ? NativeMenuItemToggleType.None : NativeMenuItemToggleType.Radio,
+                ToggleType = PlatformUtils.IsOSX ? MenuItemToggleType.None : MenuItemToggleType.Radio,
                 IsChecked = selected,
                 Icon = PlatformUtils.IsOSX ? TrayMenuIcons.Option(symbol, selected) : null,
                 Command = new MiniCommand(OnTrayMenuCommand),
@@ -295,6 +303,7 @@ internal class TrayManager
         {
             _instance ??= new TrayManager();
         }
+        _ = _instance.RebuildAsync();
     }
     #endregion
 }
