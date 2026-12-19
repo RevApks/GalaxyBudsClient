@@ -164,6 +164,8 @@ public class ExtendedStatusUpdateDecoder : BaseMessageDecoder, IBasicStatusUpdat
     public byte CustomizeNoiseReductionLevel { init; get; }
     [Device(Models.Buds2Pro, Selector.GreaterEqual)]
     public bool CustomizeConversationBoost { init; get; }
+    [Device(Models.Buds4Pro)]
+    public byte AmbientBeamforming { init; get; }
     [Device(Models.Buds2Pro)]
     public bool ExtraClearCallSound { init; get; }
     [Device(Models.Buds2Pro, Selector.GreaterEqual)]
@@ -194,7 +196,17 @@ public class ExtendedStatusUpdateDecoder : BaseMessageDecoder, IBasicStatusUpdat
     public bool AdaptiveEqEnabled { get; init; }
     [Device(Models.Buds4, Selector.GreaterEqual)]
     public byte QuickLaunchAdvanced { get; init; }
-    
+    [Device(Models.Buds4Pro)]
+    public bool LoudSoundReductionEnabled { get; init; }
+    [Device(Models.Buds4Pro)]
+    public byte? AdaptiveResponseLevel { get; init; }
+    [Device(Models.BudsOn)]
+    public byte? GestureEnable { get; init; }
+    [Device(Models.BudsOn)]
+    public byte? GestureMode { get; init; }
+    [Device(Models.BudsOn)]
+    public bool? AutomaticEarDetection { get; init; }
+
     /// <remarks>
     /// Important: The parameterless constructor must only be used for unit tests
     /// </remarks>
@@ -407,7 +419,29 @@ public class ExtendedStatusUpdateDecoder : BaseMessageDecoder, IBasicStatusUpdat
                     FmmRevision = msg.Payload[20];
                 }
 
-                if (TargetModel == Models.BudsLive)
+                if (TargetModel == Models.BudsOn)
+                {
+                    // U600XXU0AZK4, revision 1. Bytes 60-62 are unrelated to the R640 noise monitor.
+                    HearingEnhancements = msg.Payload[25];
+                    CallPathControl = msg.Payload[34] == 0;
+                    var chargingStatus = msg.Payload[43];
+                    IsLeftCharging = (chargingStatus & 0x10) != 0;
+                    IsRightCharging = (chargingStatus & 0x04) != 0;
+                    IsCaseCharging = (chargingStatus & 0x01) != 0;
+                    AutoPauseResume = msg.Payload[46] == 1;
+                    HotCommandEnabled = msg.Payload[47] == 1;
+                    HotCommandLanguage = msg.Payload[48];
+                    QuickLaunchAdvanced = msg.Payload[51];
+                    HotCommandVersion = $"{msg.Payload[54]}.{msg.Payload[55]}.{msg.Payload[56]}";
+                    if (msg.Payload.Length >= 63)
+                    {
+                        GestureEnable = msg.Payload[60];
+                        GestureMode = msg.Payload[61];
+                        if (msg.Payload[62] <= 1)
+                            AutomaticEarDetection = msg.Payload[62] == 1;
+                    }
+                }
+                else if (TargetModel == Models.BudsLive)
                 {
                     if (Revision >= 5)
                     {
@@ -650,11 +684,16 @@ public class ExtendedStatusUpdateDecoder : BaseMessageDecoder, IBasicStatusUpdat
 
                         CallPathControl = reader.ReadByte() == 0;
                         SpatialAudio = reader.ReadBoolean();
-                        CustomizeConversationBoost = reader.ReadBoolean();
+                        if (TargetModel == Models.Buds4Pro)
+                            AmbientBeamforming = reader.ReadByte(); // [36], echoed in 0x82 byte 3
+                        else
+                            CustomizeConversationBoost = reader.ReadBoolean();
                         CustomizeNoiseReductionLevel = reader.ReadByte();
                         NeckStretchCalibration = reader.ReadBoolean();
                         BixbyKeyword = reader.ReadByte();
                         HearingTestValue = reader.ReadByte(); // also called noiseReductionAmplify (Buds3Pro)
+                        if (TargetModel == Models.Buds4Pro)
+                            CustomizeConversationBoost = HearingTestValue == 1; // [40], 0x82 byte 4
                         AutoAdjustSound = HearingTestValue is not (0 or 1);
 
                         if (TargetModel is Models.BudsFe or Models.BudsCore or Models.Buds3Fe)
@@ -698,7 +737,8 @@ public class ExtendedStatusUpdateDecoder : BaseMessageDecoder, IBasicStatusUpdat
                                 AdaptiveVolumeEnabled = reader.ReadBoolean(); // [50]
                                 QuickLaunchAdvanced = reader.ReadByte(); // [51]
                                 SirenDetect = reader.ReadBoolean(); // [52]
-                                AdaptSoundEnabled = reader.ReadBoolean(); // [53]
+                                // The firmware uses 0xFF for the reset state.
+                                AdaptSoundEnabled = reader.ReadByte() == 1; // [53]
                             }
                             catch (EndOfStreamException ex)
                             {
@@ -715,6 +755,14 @@ public class ExtendedStatusUpdateDecoder : BaseMessageDecoder, IBasicStatusUpdat
                                 {
                                     Log.Warning(ex, "Failed to read version of hot command");
                                 }
+                            }
+
+                            // R540 ends at [59]. R640 reports the two noise monitor values in
+                            // reverse order to the request. Never synthesize a missing level.
+                            if (TargetModel == Models.Buds4Pro && msg.Payload.Length >= 62)
+                            {
+                                LoudSoundReductionEnabled = msg.Payload[60] == 1;
+                                AdaptiveResponseLevel = msg.Payload[61];
                             }
                         }
                         else // >= Buds3
